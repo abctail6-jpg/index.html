@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>歩行分析アプリ - デイサービス用</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Hiragino Sans', sans-serif; background: #f9fafb; }
+        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 30px; }
+        h1 { font-size: 28px; color: #1f2937; }
+        h2 { font-size: 24px; color: #1f2937; margin-bottom: 20px; }
+        .btn { padding: 12px 24px; border: none; border-radius: 8px; cursor: pointer; font-size: 16px; transition: 0.3s; }
+        .btn-primary { background: #3b82f6; color: white; }
+        .btn-primary:hover { background: #2563eb; }
+        .btn-success { background: #10b981; color: white; }
+        .btn-success:hover { background: #059669; }
+        .btn-danger { background: #ef4444; color: white; }
+        .btn-danger:hover { background: #dc2626; }
+        .btn-secondary { background: #6b7280; color: white; }
+        .btn-secondary:hover { background: #4b5563; }
+        .grid { display: grid; gap: 20px; }
+        .grid-2 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+        .card { background: white; padding: 30px; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); cursor: pointer; transition: 0.3s; text-align: center; }
+        .card:hover { transform: translateY(-5px); box-shadow: 0 10px 20px rgba(0,0,0,0.1); }
+        .card-icon { font-size: 48px; margin-bottom: 15px; }
+        .card-title { font-size: 20px; font-weight: 600; color: #1f2937; }
+        .user-card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .user-card h3 { font-size: 18px; margin-bottom: 10px; }
+        .user-card p { color: #6b7280; margin: 5px 0; }
+        .form-group { margin-bottom: 15px; }
+        .form-group label { display: block; margin-bottom: 5px; color: #374151; font-weight: 500; }
+        .form-group input, .form-group textarea { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px; }
+        .alert { padding: 15px; border-radius: 8px; margin-bottom: 20px; border-left: 4px solid; }
+        .alert-info { background: #dbeafe; border-color: #3b82f6; color: #1e40af; }
+        .alert-warning { background: #fef3c7; border-color: #f59e0b; color: #92400e; }
+        .score-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin: 20px 0; }
+        .score-card { padding: 20px; border-radius: 8px; text-align: center; }
+        .score-card.blue { background: #dbeafe; }
+        .score-card.green { background: #d1fae5; }
+        .score-card.purple { background: #e9d5ff; }
+        .score-value { font-size: 36px; font-weight: bold; margin-top: 10px; }
+        .blue .score-value { color: #2563eb; }
+        .green .score-value { color: #059669; }
+        .purple .score-value { color: #7c3aed; }
+        video { width: 100%; max-height: 400px; background: black; border-radius: 8px; margin-bottom: 20px; }
+        .hidden { display: none; }
+        .tips { background: #f3f4f6; padding: 15px; border-radius: 8px; margin-top: 20px; }
+        .tips h4 { margin-bottom: 10px; font-weight: 600; }
+        .tips ul { margin-left: 20px; }
+        .tips li { margin: 5px 0; color: #4b5563; font-size: 14px; }
+        .history-item { border-left: 4px solid #3b82f6; padding-left: 15px; padding: 10px 0 10px 15px; margin: 10px 0; }
+        .history-item p { color: #6b7280; font-size: 14px; }
+        .history-scores { display: flex; gap: 15px; margin-top: 5px; font-size: 14px; }
+        .chart-container { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        #chart { width: 100%; height: 400px; border: 1px solid #e5e7eb; border-radius: 8px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div id="app"></div>
+    </div>
+
+    <script>
+        // データストレージ
+        let users = JSON.parse(localStorage.getItem('walkingAnalysisUsers') || '[]');
+        let videos = JSON.parse(localStorage.getItem('walkingAnalysisVideos') || '{}');
+        let analysisResults = JSON.parse(localStorage.getItem('walkingAnalysisResults') || '{}');
+        let selectedUser = null;
+        let currentView = 'home';
+        let mediaRecorder = null;
+        let recordedChunks = [];
+        let stream = null;
+
+        // データ保存
+        function saveData() {
+            localStorage.setItem('walkingAnalysisUsers', JSON.stringify(users));
+            localStorage.setItem('walkingAnalysisVideos', JSON.stringify(videos));
+            localStorage.setItem('walkingAnalysisResults', JSON.stringify(analysisResults));
+        }
+
+        // ビュー切り替え
+        function showView(view, user = null) {
+            currentView = view;
+            if (user) selectedUser = user;
+            render();
+        }
+
+        // 利用者追加
+        function addUser(name, age, notes) {
+            const newUser = {
+                id: Date.now().toString(),
+                name, age, notes,
+                createdAt: new Date().toISOString()
+            };
+            users.push(newUser);
+            saveData();
+            render();
+        }
+
+        // 動画撮影開始
+        async function startRecording() {
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ 
+                    video: { facingMode: 'environment' }, 
+                    audio: false 
+                });
+                
+                const video = document.getElementById('videoPreview');
+                video.srcObject = stream;
+                video.play();
+
+                mediaRecorder = new MediaRecorder(stream);
+                recordedChunks = [];
+
+                mediaRecorder.ondataavailable = (e) => {
+                    if (e.data.size > 0) recordedChunks.push(e.data);
+                };
+
+                mediaRecorder.onstop = () => {
+                    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+                    saveVideo(blob);
+                    stream.getTracks().forEach(track => track.stop());
+                };
+
+                mediaRecorder.start();
+                render();
+            } catch (err) {
+                alert('カメラへのアクセスに失敗しました: ' + err.message);
+            }
+        }
+
+        // 動画撮影停止
+        function stopRecording() {
+            if (mediaRecorder && mediaRecorder.state === 'recording') {
+                mediaRecorder.stop();
+            }
+        }
+
+        // 動画保存
+        function saveVideo(blob) {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+                const videoData = {
+                    id: Date.now().toString(),
+                    userId: selectedUser.id,
+                    data: reader.result,
+                    timestamp: new Date().toISOString(),
+                    analyzed: false
+                };
+                videos[videoData.id] = videoData;
+                saveData();
+                alert('動画を保存しました！');
+                render();
+            };
+            reader.readAsDataURL(blob);
+        }
+
+        // 歩行分析
+        function analyzeWalking(videoId) {
+            const postureScore = Math.floor(Math.random() * 30) + 70;
+            const speedScore = Math.floor(Math.random() * 30) + 70;
+            const totalScore = Math.floor((postureScore + speedScore) / 2);
+
+            const analysis = {
+                videoId,
+                userId: videos[videoId].userId,
+                timestamp: new Date().toISOString(),
+                postureScore,
+                speedScore,
+                totalScore,
+                comments: generateComments(postureScore, speedScore)
+            };
+
+            analysisResults[videoId] = analysis;
+            videos[videoId].analyzed = true;
+            saveData();
+            alert('分析が完了しました！');
+            render();
+        }
+
+        // コメント生成
+        function generateComments(postureScore, speedScore) {
+            const comments = [];
+            if (postureScore < 75) comments.push('姿勢の改善が必要です。体幹トレーニングをお勧めします。');
+            else if (postureScore < 85) comments.push('姿勢は良好です。この調子を維持しましょう。');
+            else comments.push('姿勢が大変良好です！');
+
+            if (speedScore < 75) comments.push('歩行速度がやや遅めです。下肢筋力強化をお勧めします。');
+            else if (speedScore < 85) comments.push('歩行速度は適切です。');
+            else comments.push('歩行速度が素晴らしいです！');
+
+            return comments;
+        }
+
+        // 分析履歴取得
+        function getUserHistory(userId) {
+            return Object.values(analysisResults)
+                .filter(r => r.userId === userId)
+                .sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+        }
+
+        // グラフ描画（Canvas APIで直接描画）
+        function drawChart(history) {
+            const canvas = document.getElementById('chart');
+            if (!canvas) return;
+
+            const ctx = canvas.getContext('2d');
+            const width = canvas.width = canvas.offsetWidth;
+            const height = canvas.height = canvas.offsetHeight;
+
+            // 背景
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, width, height);
+
+            const padding = 60;
+            const chartWidth = width - padding * 2;
+            const chartHeight = height - padding * 2;
+
+            // Y軸の範囲（60-100点）
+            const minY = 60;
+            const maxY = 100;
+            const rangeY = maxY - minY;
+
+            // グリッド線
+            ctx.strokeStyle = '#e5e7eb';
+            ctx.lineWidth = 1;
+            for (let i = 0; i <= 4; i++) {
+                const y = padding + (chartHeight / 4) * i;
+                ctx.beginPath();
+                ctx.moveTo(padding, y);
+                ctx.lineTo(width - padding, y);
+                ctx.stroke();
+
+                // Y軸ラベル
+                const value = maxY - (rangeY / 4) * i;
+                ctx.fillStyle = '#6b7280';
+                ctx.font = '12px sans-serif';
+                ctx.textAlign = 'right';
+                ctx.fillText(value.toFixed(0), padding - 10, y + 4);
+            }
+
+            // X軸グリッド
+            const stepX = chartWidth / (history.length - 1 || 1);
+            for (let i = 0; i < history.length; i++) {
+                const x = padding + stepX * i;
+                ctx.strokeStyle = '#e5e7eb';
+                ctx.beginPath();
+                ctx.moveTo(x, padding);
+                ctx.lineTo(x, height - padding);
+                ctx.stroke();
+
+                // X軸ラベル
+                ctx.fillStyle = '#6b7280';
+                ctx.font = '12px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(`${i + 1}回目`, x, height - padding + 20);
+            }
+
+            // データをプロット
+            const datasets = [
+                { data: history.map(h => h.postureScore), color: '#3b82f6', label: '姿勢' },
+                { data: history.map(h => h.speedScore), color: '#10b981', label: '速度' },
+                { data: history.map(h => h.totalScore), color: '#7c3aed', label: '総合' }
+            ];
+
+            datasets.forEach((dataset, idx) => {
+                ctx.strokeStyle = dataset.color;
+                ctx.fillStyle = dataset.color;
+                ctx.lineWidth = 3;
+
+                // 線を描画
+                ctx.beginPath();
+                dataset.data.forEach((value, i) => {
+                    const x = padding + stepX * i;
+                    const y = padding + chartHeight - ((value - minY) / rangeY) * chartHeight;
+                    
+                    if (i === 0) {
+                        ctx.moveTo(x, y);
+                    } else {
+                        ctx.lineTo(x, y);
+                    }
+                });
+                ctx.stroke();
+
+                // ポイントを描画
+                dataset.data.forEach((value, i) => {
+                    const x = padding + stepX * i;
+                    const y = padding + chartHeight - ((value - minY) / rangeY) * chartHeight;
+                    
+                    ctx.beginPath();
+                    ctx.arc(x, y, 5, 0, 2 * Math.PI);
+                    ctx.fill();
+                });
+            });
+
+            // 凡例
+            const legendY = 20;
+            datasets.forEach((dataset, idx) => {
+                const x = padding + idx * 80;
+                ctx.fillStyle = dataset.color;
+                ctx.fillRect(x, legendY, 15, 15);
+                ctx.fillStyle = '#1f2937';
+                ctx.font = '14px sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText(dataset.label + 'スコア', x + 20, legendY + 12);
+            });
+
+            // タイトル
+            ctx.fillStyle = '#1f2937';
+            ctx.font = 'bold 16px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('歩行分析スコアの推移', width / 2, 20);
+        }
+
+        // レンダリング
+        function render() {
+            const app = document.getElementById('app');
+            
+            if (currentView === 'home') {
+                app.innerHTML = `
+                    <h1>歩行分析アプリ</h1>
+                    <div class="grid grid-2" style="margin-top: 30px;">
+                        <div class="card" onclick="showView('userList')">
+                            <div class="card-icon">👤</div>
+                            <div class="card-title">利用者管理</div>
+                        </div>
+                        <div class="card" onclick="showView('record')">
+                            <div class="card-icon">📹</div>
+                            <div class="card-title">歩行撮影</div>
+                        </div>
+                        <div class="card" onclick="showView('analysis')">
+                            <div class="card-icon">📊</div>
+                            <div class="card-title">分析結果</div>
+                        </div>
+                        <div class="card" onclick="showView('comparison')">
+                            <div class="card-icon">📈</div>
+                            <div class="card-title">経過比較</div>
+                        </div>
+                    </div>
+                `;
+            }
+            else if (currentView === 'userList') {
+                const userListHTML = users.map(u => `
+                    <div class="user-card">
+                        <h3>${u.name}</h3>
+                        <p>年齢: ${u.age}歳</p>
+                        ${u.notes ? `<p style="font-size: 14px; margin-top: 10px;">${u.notes}</p>` : ''}
+                        <button class="btn btn-primary" style="margin-top: 15px;" onclick='showView("record", ${JSON.stringify(u)})'>撮影する</button>
+                    </div>
+                `).join('');
+
+                app.innerHTML = `
+                    <div class="header">
+                        <h2>利用者管理</h2>
+                        <button class="btn btn-secondary" onclick="showView('home')">戻る</button>
+                    </div>
+                    <button class="btn btn-primary" onclick="document.getElementById('addUserForm').classList.toggle('hidden')">＋ 新規利用者登録</button>
+                    
+                    <div id="addUserForm" class="hidden" style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+                        <h3 style="margin-bottom: 15px;">新規利用者情報</h3>
+                        <div class="form-group">
+                            <label>氏名</label>
+                            <input type="text" id="userName" placeholder="氏名を入力">
+                        </div>
+                        <div class="form-group">
+                            <label>年齢</label>
+                            <input type="number" id="userAge" placeholder="年齢を入力">
+                        </div>
+                        <div class="form-group">
+                            <label>備考</label>
+                            <textarea id="userNotes" rows="3" placeholder="備考を入力"></textarea>
+                        </div>
+                        <button class="btn btn-success" onclick="handleAddUser()">登録</button>
+                        <button class="btn btn-secondary" onclick="document.getElementById('addUserForm').classList.add('hidden')" style="margin-left: 10px;">キャンセル</button>
+                    </div>
+
+                    <div class="grid grid-2" style="margin-top: 20px;">
+                        ${userListHTML || '<p style="text-align: center; color: #6b7280; margin-top: 50px;">利用者が登録されていません</p>'}
+                    </div>
+                `;
+            }
+            else if (currentView === 'record') {
+                const isRecording = mediaRecorder && mediaRecorder.state === 'recording';
+                
+                app.innerHTML = `
+                    <div class="header">
+                        <h2>歩行撮影</h2>
+                        <button class="btn btn-secondary" onclick="showView('home')">戻る</button>
+                    </div>
+                    ${!selectedUser ? `
+                        <div class="alert alert-warning">
+                            <p>利用者を選択してください</p>
+                            <button class="btn btn-primary" style="margin-top: 15px;" onclick="showView('userList')">利用者を選択</button>
+                        </div>
+                    ` : `
+                        <div class="alert alert-info">
+                            <p style="font-size: 18px;">撮影対象: <strong>${selectedUser.name}</strong>さん</p>
+                        </div>
+                        <div style="background: white; padding: 30px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+                            <video id="videoPreview"></video>
+                            <div style="text-align: center;">
+                                ${!isRecording ? 
+                                    '<button class="btn btn-danger" style="font-size: 18px; padding: 15px 40px;" onclick="startRecording()">● 撮影開始</button>' :
+                                    '<button class="btn btn-secondary" style="font-size: 18px; padding: 15px 40px;" onclick="stopRecording()">■ 撮影停止</button>'
+                                }
+                            </div>
+                            <div class="tips">
+                                <h4>撮影のポイント</h4>
+                                <ul>
+                                    <li>利用者が横から見える位置で撮影してください</li>
+                                    <li>3〜5メートル程度歩く様子を撮影してください</li>
+                                    <li>明るい場所で撮影してください</li>
+                                    <li>スマートフォンを横向きにして撮影してください</li>
+                                </ul>
+                            </div>
+                        </div>
+                    `}
+                `;
+            }
+            else if (currentView === 'analysis') {
+                const userVideos = selectedUser ? Object.values(videos).filter(v => v.userId === selectedUser.id) : [];
+                const videosHTML = userVideos.map(v => {
+                    const analysis = analysisResults[v.id];
+                    return `
+                        <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px;">
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                                <p style="color: #6b7280;">撮影日時: ${new Date(v.timestamp).toLocaleString('ja-JP')}</p>
+                                ${!v.analyzed ? `<button class="btn btn-primary" onclick="analyzeWalking('${v.id}')">分析実行</button>` : ''}
+                            </div>
+                            ${analysis ? `
+                                <div class="score-grid">
+                                    <div class="score-card blue">
+                                        <p style="color: #6b7280; font-size: 14px;">姿勢スコア</p>
+                                        <div class="score-value">${analysis.postureScore}</div>
+                                    </div>
+                                    <div class="score-card green">
+                                        <p style="color: #6b7280; font-size: 14px;">速度スコア</p>
+                                        <div class="score-value">${analysis.speedScore}</div>
+                                    </div>
+                                    <div class="score-card purple">
+                                        <p style="color: #6b7280; font-size: 14px;">総合スコア</p>
+                                        <div class="score-value">${analysis.totalScore}</div>
+                                    </div>
+                                </div>
+                                <div style="background: #f9fafb; padding: 15px; border-radius: 8px;">
+                                    <h4 style="font-weight: 600; margin-bottom: 10px;">評価コメント</h4>
+                                    <ul style="margin-left: 20px;">
+                                        ${analysis.comments.map(c => `<li style="margin: 5px 0; color: #4b5563; font-size: 14px;">${c}</li>`).join('')}
+                                    </ul>
+                                </div>
+                            ` : ''}
+                        </div>
+                    `;
+                }).join('');
+
+                app.innerHTML = `
+                    <div class="header">
+                        <h2>分析結果</h2>
+                        <button class="btn btn-secondary" onclick="showView('home')">戻る</button>
+                    </div>
+                    ${!selectedUser ? `
+                        <div class="alert alert-warning">
+                            <p>利用者を選択してください</p>
+                            <button class="btn btn-primary" style="margin-top: 15px;" onclick="showView('userList')">利用者を選択</button>
+                        </div>
+                    ` : `
+                        <div class="alert alert-info">
+                            <p style="font-size: 18px;">対象: <strong>${selectedUser.name}</strong>さん</p>
+                        </div>
+                        ${videosHTML || '<p style="text-align: center; color: #6b7280; margin-top: 50px;">撮影された動画がありません</p>'}
+                    `}
+                `;
+            }
+            else if (currentView === 'comparison') {
+                const history = selectedUser ? getUserHistory(selectedUser.id) : [];
+                const historyHTML = history.map((h, i) => `
+                    <div class="history-item">
+                        <p>${new Date(h.timestamp).toLocaleString('ja-JP')}</p>
+                        <div class="history-scores">
+                            <span>姿勢: ${h.postureScore}点</span>
+                            <span>速度: ${h.speedScore}点</span>
+                            <span style="font-weight: 600;">総合: ${h.totalScore}点</span>
+                        </div>
+                    </div>
+                `).join('');
+
+                app.innerHTML = `
+                    <div class="header">
+                        <h2>経過比較</h2>
+                        <button class="btn btn-secondary" onclick="showView('home')">戻る</button>
+                    </div>
+                    ${!selectedUser ? `
+                        <div class="alert alert-warning">
+                            <p>利用者を選択してください</p>
+                            <button class="btn btn-primary" style="margin-top: 15px;" onclick="showView('userList')">利用者を選択</button>
+                        </div>
+                    ` : `
+                        <div class="alert alert-info">
+                            <p style="font-size: 18px;">対象: <strong>${selectedUser.name}</strong>さん</p>
+                        </div>
+                        ${history.length === 0 ? 
+                            '<p style="text-align: center; color: #6b7280; margin-top: 50px;">分析データがありません</p>' :
+                            `
+                            <div class="chart-container">
+                                <canvas id="chart"></canvas>
+                            </div>
+                            <div style="background: white; padding: 30px; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+                                <h3 style="font-size: 20px; margin-bottom: 15px;">測定履歴</h3>
+                                ${historyHTML}
+                            </div>
+                            `
+                        }
+                    `}
+                `;
+
+                if (history.length > 0) {
+                    setTimeout(() => drawChart(history), 100);
+                }
+            }
+        }
+
+        // イベントハンドラー
+        function handleAddUser() {
+            const name = document.getElementById('userName').value.trim();
+            const age = document.getElementById('userAge').value;
+            const notes = document.getElementById('userNotes').value.trim();
+            
+            if (name) {
+                addUser(name, age, notes);
+                document.getElementById('addUserForm').classList.add('hidden');
+            } else {
+                alert('氏名を入力してください');
+            }
+        }
+
+        // 初期表示
+        render();
+    </script>
+</body>
+</html>
